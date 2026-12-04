@@ -12,21 +12,23 @@ are charged on the value bought and sold. It is compared with a static mix of th
 volatility ÷ the S&P 500's volatility 1993–2007, 29.6% in the base case), the S&P 500 (SPY), VTINX and SHV.
 
 ## What the user can change
-- target volatility, volatility window and maximum stock share
-- a signal one month older (robustness check)
-- trading cost
-- withdrawal rate, retirement length and number of simulations
+- **Your plan:** savings, yearly withdrawal, how many years the money must last, and the largest fall the investor
+  can accept (this sets the risk target: target volatility = half the accepted fall)
+- **Adviser settings:** volatility window, maximum stock share, trading cost, a signal one month older, number of
+  simulations
 
 ## What the app shows
-- value of 1 USD invested since January 2008 (log scale)
-- annualized return, volatility, Sharpe ratio, maximum drawdown, and beta, alpha (with t-statistic) and
-  information ratio against the static mix and the S&P 500
-- stock share over time, turnover and trading costs, drawdowns against the 10% loss limit
-- historical withdrawals 2008–2025 and the share of simulated retirements in which the money lasts
-  (block bootstrap of 12-month blocks of real monthly returns)
+1. Monthly income in dollars
+2. What to expect: the share of simulated retirements in which the money lasts, and the largest fall since 2008 in
+   dollars, each checked against the investor's standard and loss limit
+3. The savings path of a retiree who started in January 2008, through the financial crisis, COVID-19 and 2022
+4. A comparison with a fixed mix of the same funds, a Vanguard retirement fund (VTINX), the S&P 500 and Treasuries
+5. How the rule works, with the stock share each month
+6. For advisers: value of 1 USD invested (start = 1), annualized return, volatility, Sharpe ratio, beta, alpha with
+   t-statistic, information ratio and maximum drawdown against the fixed mix and the S&P 500, and all assumptions
 
-The calculations in `strategy.py` are taken from our notebook (`Group_BI_Financial_Modeling.ipynb`, Sections 2–4, 6, 9
-and 10), including the Monte Carlo seed, so with the default settings the app shows the same numbers as the
+The calculations in `strategy.py` are taken from our notebook (`Group_BI_Financial_Modeling.ipynb`, Sections 2–4, 6,
+9 and 10), including the Monte Carlo seed, so with the default settings the app shows the same numbers as the
 notebook and the prospectus.
 
 ## Data
@@ -39,6 +41,7 @@ and FRED (`TB3MS`, `CPIAUCSL`). Data are downloaded when the app starts and cach
 | `app.py` | Streamlit user interface |
 | `strategy.py` | Data download, allocation rule, backtest, performance measures, withdrawals, simulation |
 | `requirements.txt` | Python packages |
+| `.streamlit/config.toml` | Colours and light theme |
 
 ## Run locally
 ```bash

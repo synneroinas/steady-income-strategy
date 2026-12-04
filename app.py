@@ -1,28 +1,62 @@
-"""Steady Income Strategy (Group_BI) – interactive backtest.
+"""Steady Income Strategy (Group_BI) – an interactive guide for retirees.
 
 Run locally:  pip install -r requirements.txt  &&  streamlit run app.py
-The calculations are in strategy.py and are the same as in our notebook.
+All calculations are in strategy.py and are the same as in our notebook.
 """
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import matplotlib.ticker as mtick
 import streamlit as st
 
 import strategy as sg
 
-st.set_page_config(page_title="Steady Income Strategy", page_icon="📈", layout="wide")
-COL = {'Strategy': '#123B3A', 'Static mix': '#B5893C', 'S&P 500': '#8C939B', 'Short Treasuries': '#9FB0BF',
-       'VTINX': '#7A5C99'}
-MAX_LOSS = 0.10   # the client's loss limit (month-end values)
+st.set_page_config(page_title="Steady Income Strategy", layout="wide", initial_sidebar_state="collapsed")
+
+GREEN, GOLD, GREY, LIGHT, PURPLE = "#123B3A", "#B5893C", "#8C939B", "#BFC8D0", "#7A5C99"
+INK, MUTED, PAPER = "#1E2A32", "#5E6A73", "#FAF8F4"
+OK, WARN = "#2E6B4F", "#A4461E"
+NAMES = {"Strategy": "Steady Income Strategy", "Static mix": "Fixed mix of the same funds",
+         "VTINX": "Vanguard retirement fund (VTINX)", "S&P 500": "Stock market (S&P 500)",
+         "Short Treasuries": "Short-term Treasuries only"}
+COLORS = {"Strategy": GREEN, "Static mix": GOLD, "VTINX": PURPLE, "S&P 500": GREY, "Short Treasuries": LIGHT}
+CRISES = [("Financial\ncrisis", "2008-09-01", "2009-03-31"), ("COVID-19", "2020-02-01", "2020-04-30"),
+          ("Inflation\nshock", "2022-01-01", "2022-10-31")]
+
+st.markdown(f"""
+<style>
+html {{ font-size: 18px; }}
+.block-container {{ max-width: 1120px; padding-top: 2.2rem; padding-bottom: 3rem; }}
+h1, h2, h3 {{ font-family: Georgia, 'Times New Roman', serif !important; color: {GREEN} !important; font-weight: 600 !important; }}
+h1 {{ font-size: 2.6rem !important; margin-bottom: .2rem; }}
+h2 {{ font-size: 1.55rem !important; margin-top: 1.6rem !important; }}
+.overline {{ font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: {MUTED}; margin-bottom: .2rem; }}
+.lead {{ font-size: 1.15rem; color: {INK}; max-width: 46rem; line-height: 1.55; }}
+.card {{ background: #FFFFFF; border: 1px solid #E4DED3; border-radius: 12px; padding: 1.1rem 1.3rem 1.2rem; height: 100%; }}
+.card .label {{ font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: {MUTED}; }}
+.card .value {{ font-family: Georgia, serif; font-size: 2.35rem; color: {GREEN}; line-height: 1.15; margin: .35rem 0 .25rem; }}
+.card .note {{ font-size: .92rem; color: {INK}; line-height: 1.45; }}
+.verdict {{ margin-top: .6rem; font-size: .92rem; font-weight: 600; }}
+.ok {{ color: {OK}; }} .warn {{ color: {WARN}; }}
+table.cmp {{ width: 100%; border-collapse: collapse; font-size: .92rem; background: #FFFFFF; border-radius: 10px; overflow: hidden; }}
+table.cmp th {{ text-align: right; font-weight: 600; color: {MUTED}; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase;
+               padding: .7rem .8rem; border-bottom: 1px solid #E4DED3; }}
+table.cmp th:first-child, table.cmp td:first-child {{ text-align: left; }}
+table.cmp td {{ text-align: right; padding: .65rem .8rem; border-bottom: 1px solid #F0ECE4; }}
+table.cmp tr.mine td {{ background: #EEF3F1; font-weight: 600; color: {GREEN}; }}
+.dot {{ display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .5rem; vertical-align: middle; }}
+.step {{ font-size: .98rem; line-height: 1.55; margin-bottom: .7rem; }}
+.step b {{ color: {GREEN}; }}
+.small {{ font-size: .82rem; color: {MUTED}; line-height: 1.5; }}
+</style>
+""", unsafe_allow_html=True)
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner="Downloading prices from Yahoo Finance and data from FRED ...")
+# ------------------------------------------------------------------ calculations (cached)
+@st.cache_data(ttl=24 * 3600, show_spinner="Loading market data from Yahoo Finance and FRED ...")
 def load():
-    prices = sg.download_prices()
-    tb3ms = sg.fred_series('TB3MS')
-    cpi = sg.fred_series('CPIAUCSL')
-    return prices, tb3ms, cpi
+    return sg.download_prices(), sg.fred_series('TB3MS'), sg.fred_series('CPIAUCSL')
 
 
 @st.cache_data(show_spinner=False)
@@ -33,187 +67,250 @@ def run(target, window, w_max, lag, cost):
     w_static = sg.static_share(d, target, w_max)
     static = sg.run_backtest(d, pd.Series(w_static, index=d['months']), cost)
     r = d['monthly_ret']
-    rets = pd.DataFrame({'Strategy': bt['net'], 'Static mix': static['net'], 'S&P 500': r[sg.MKT],
-                         'Short Treasuries': r[sg.BILL], 'VTINX': r[sg.PEER]})
+    rets = pd.DataFrame({'Strategy': bt['net'], 'Static mix': static['net'], 'VTINX': r[sg.PEER],
+                         'S&P 500': r[sg.MKT], 'Short Treasuries': r[sg.BILL]})
     return d, bt, static, w_static, rets
 
 
-@st.cache_data(show_spinner="Simulating retirements ...")
+@st.cache_data(show_spinner="Simulating thousands of retirements ...")
 def monte_carlo(real, rate, years, n_sim):
     idx = sg.block_indices(len(real), years, n_sim)
     R = real.values
     out = {}
     for j, name in enumerate(real.columns):
         p = sg.simulate(R[idx, j], rate)
-        out[name] = {'Money lasts': np.mean(p[:, -1] > 0),
-                     'Below 70% within 5 years': np.mean(p[:, :60].min(axis=1) < 0.70),
-                     'Median savings at the end (start-year USD)': sg.W0 * np.median(p[:, -1])}
-    return pd.DataFrame(out)
+        out[name] = {'lasts': float(np.mean(p[:, -1] > 0)),
+                     'below70': float(np.mean(p[:, :60].min(axis=1) < 0.70)),
+                     'median_end': float(np.median(p[:, -1]))}
+    return out
 
 
-def fmt(v, kind):
-    if pd.isna(v):
-        return '–'
-    return f'{v:.2%}' if kind == 'pct' else f'{v:.2f}'
+def usd(x):
+    return f"${x:,.0f}"
 
 
-# ------------------------------------------------------------------ sidebar
-st.sidebar.header('Allocation rule')
-target = st.sidebar.slider('Target volatility (% a year)', 2.0, 10.0, 5.0, 0.5) / 100
-window = st.sidebar.select_slider('Volatility window (trading days)', options=[21, 42, 63, 126, 189, 252], value=126)
-w_max = st.sidebar.slider('Maximum stock share (%)', 20, 100, 60, 5) / 100
-lag = 2 if st.sidebar.checkbox('Use a signal one month older') else 1
-st.sidebar.header('Implementation')
-cost_bps = st.sidebar.slider('Trading cost (basis points of value traded)', 0, 100, 10, 5)
-st.sidebar.header('Retirement')
-rate = st.sidebar.slider('Withdrawal rate (% of start, raised with inflation)', 2.0, 6.0, 3.5, 0.25) / 100
-years = st.sidebar.select_slider('Retirement length (years)', options=[20, 25, 30, 35], value=30)
-n_sim = st.sidebar.select_slider('Simulated retirements', options=[1_000, 2_000, 5_000, 10_000], value=10_000)
-st.sidebar.caption('Default values are the strategy in our prospectus.')
+def card(label, value, note, verdict=None, good=True):
+    v = f'<div class="verdict {"ok" if good else "warn"}">{verdict}</div>' if verdict else ""
+    return f'<div class="card"><div class="label">{label}</div><div class="value">{value}</div><div class="note">{note}</div>{v}</div>'
 
-# ------------------------------------------------------------------ main
-st.title('📈 Steady Income Strategy')
-st.markdown(
-    "*A volatility-targeted income portfolio for retirees.* Each month the stock share is "
-    f"**min({w_max:.0%}, {target:.1%} ÷ volatility of VYM over the last {window} trading days)**, decided on the "
-    "last trading day of the previous month; the rest is in short-term Treasuries (SHV). "
-    "Change the assumptions on the left. Backtest January 2008 – December 2025, monthly, net of trading costs."
-)
 
+def style_axes(ax):
+    ax.set_facecolor(PAPER)
+    for s in ["top", "right", "left"]:
+        ax.spines[s].set_visible(False)
+    ax.spines["bottom"].set_color("#C9CFD4")
+    ax.tick_params(colors=INK, labelsize=10, length=0)
+    ax.grid(axis="y", color="#ECEFF1", lw=0.8)
+    ax.set_xticks([pd.Timestamp(f"{y}-01-01") for y in range(2008, 2027, 2)])
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+
+
+def shade_crises(ax, top):
+    for label, a, b in CRISES:
+        ax.axvspan(pd.Timestamp(a), pd.Timestamp(b), color="#F3EEE4", zorder=0, lw=0)
+        ax.text(pd.Timestamp(a), top, label, fontsize=8.5, color=MUTED, va="top", ha="left")
+
+
+# ------------------------------------------------------------------ header
+st.markdown('<div class="overline">Investor guide · Group_BI · 2270 Financial Modeling</div>', unsafe_allow_html=True)
+st.title("Steady Income Strategy")
+st.markdown('<p class="lead">For retirees who live off their savings and do not want to see them fall by much. '
+            'Each month the portfolio is split between high-dividend US stocks and short-term US Treasuries. '
+            'When markets become turbulent, money moves into Treasuries automatically.</p>', unsafe_allow_html=True)
+
+# ------------------------------------------------------------------ 1. your plan
+st.header("1  Your plan")
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    savings = st.number_input("Your savings (USD)", min_value=50_000, max_value=10_000_000, value=1_000_000, step=50_000)
+with c2:
+    rate = st.slider("Yearly withdrawal (% of savings)", 2.0, 6.0, 3.5, 0.25) / 100
+with c3:
+    years = st.select_slider("Years the money must last", options=[20, 25, 30, 35], value=30)
+with c4:
+    loss_limit = st.select_slider("Largest fall you can accept", options=[0.04, 0.06, 0.08, 0.10, 0.12, 0.16, 0.20],
+                                  value=0.10, format_func=lambda x: f"{x:.0%}")
+st.markdown(f'<p class="small">Your first-year income: <b>{usd(savings * rate / 12)} a month</b> '
+            f'({usd(savings * rate)} a year), raised every year with inflation.</p>', unsafe_allow_html=True)
+
+with st.expander("Adviser settings"):
+    a1, a2, a3, a4 = st.columns(4)
+    with a1:
+        window = st.select_slider("Volatility window (trading days)", options=[21, 42, 63, 126, 189, 252], value=126)
+    with a2:
+        w_max = st.slider("Maximum stock share (%)", 20, 100, 60, 5) / 100
+    with a3:
+        cost_bps = st.slider("Trading cost (basis points)", 0, 100, 10, 5)
+    with a4:
+        n_sim = st.select_slider("Simulated retirements", options=[1_000, 2_000, 5_000, 10_000], value=10_000)
+    lag = 2 if st.checkbox("Use a signal one month older (robustness check)") else 1
+    st.markdown(f'<p class="small">The largest fall you can accept sets the risk target: a target volatility of half '
+                f'that fall ({loss_limit / 2:.1%} a year), because a bad year is about two standard deviations.</p>',
+                unsafe_allow_html=True)
+
+target = loss_limit / 2
 try:
     d, bt, static, w_static, rets = run(target, window, w_max, lag, cost_bps / 10_000)
 except Exception as exc:
-    st.error(f'Could not load the data ({exc}). Yahoo Finance sometimes limits requests: '
-             'please reload the page in a minute.')
+    st.error(f"The market data could not be loaded ({exc}). Yahoo Finance sometimes limits requests: "
+             "please reload the page in a minute.")
     st.stop()
 
 L = np.log(1 + rets)
-rf_log = d['rf_log']
-perf_static = {c: sg.performance(L[c], L['Static mix'], rf_log) for c in L}
-perf_spy = {c: sg.performance(L[c], L['S&P 500'], rf_log) for c in L}
-s, b = perf_static['Strategy'], perf_static['Static mix']
-mdd = s['Maximum drawdown']
+perf = {c: sg.performance(L[c], L['Static mix'], d['rf_log']) for c in L}
+real = (1 + rets).div(1 + d['infl'], axis=0) - 1
+mc = monte_carlo(real, rate, years, n_sim)
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric('Average return (a year)', fmt(s['Annualized average return'], 'pct'),
-          f"{s['Annualized average return'] - b['Annualized average return']:+.2%} vs static mix")
-c2.metric('Volatility (a year)', fmt(s['Annualized volatility'], 'pct'), f'target {target:.1%}', delta_color='off')
-within = mdd <= MAX_LOSS + 1e-12
-c3.metric('Largest fall at a month-end', f'−{mdd:.2%}',
-          'within the 10% limit' if within else 'exceeds the 10% limit',
-          delta_color='normal' if within else 'inverse')
-c4.metric('Sharpe ratio', fmt(s['Sharpe ratio'], 'num'), f"static mix {b['Sharpe ratio']:.2f}", delta_color='off')
+# ------------------------------------------------------------------ 2. the answer
+st.header("2  What you can expect")
+lasts = mc['Strategy']['lasts']
+mdd = perf['Strategy']['Maximum drawdown']
+k1, k2, k3 = st.columns(3)
+k1.markdown(card("Your monthly income", usd(savings * rate / 12),
+                 f"{rate:.2%} of your savings in the first year, then raised with inflation."), unsafe_allow_html=True)
+k2.markdown(card(f"Money lasts {years} years", f"{lasts:.1%}",
+                 f"of {n_sim:,} simulated retirements built from the market history since 2008.",
+                 "Meets our standard of at least 90%" if lasts >= 0.9 else "Below our 90% standard: consider withdrawing less",
+                 lasts >= 0.9), unsafe_allow_html=True)
+k3.markdown(card("Largest fall since 2008", f"−{usd(savings * mdd)}",
+                 f"{mdd:.1%} below the previous high, at a month-end (before withdrawals).",
+                 f"Within your {loss_limit:.0%} limit" if mdd <= loss_limit + 1e-12 else f"Above your {loss_limit:.0%} limit",
+                 mdd <= loss_limit + 1e-12), unsafe_allow_html=True)
 
-tab1, tab2, tab3 = st.tabs(['Performance', 'Risk and stock share', 'Withdrawals'])
+# ------------------------------------------------------------------ 3. history
+st.header("3  If you had retired in January 2008")
+paths, paid = {}, None
+for name in ['S&P 500', 'VTINX', 'Static mix', 'Strategy']:
+    paths[name], paid = sg.history_path(rets[name], d['infl'], rate, savings)
+p = paths['Strategy']
+st.markdown(f'<p class="lead" style="font-size:1rem">You would have withdrawn <b>{usd(paid)}</b> over 18 years, through '
+            f'the financial crisis, COVID-19 and the 2022 inflation shock. At the end of 2025 your savings would still be '
+            f'<b>{usd(p.iloc[-1])}</b>. Their lowest point was <b>{usd(p.min())}</b> in {p.idxmin():%B %Y}.</p>',
+            unsafe_allow_html=True)
 
-# ---- performance
-with tab1:
+fig, ax = plt.subplots(figsize=(11, 4.6), facecolor=PAPER)
+top = max(paths[n].max() for n in paths) / 1e6
+shade_crises(ax, top * 1.07)
+ends = sorted(paths, key=lambda n: paths[n].iloc[-1])
+label_y, prev = {}, -1
+for n in ends:
+    y = paths[n].iloc[-1] / 1e6
+    label_y[n] = max(y, prev + top * 0.07)
+    prev = label_y[n]
+for n in ['S&P 500', 'VTINX', 'Static mix', 'Strategy']:
+    ax.plot(paths[n].index, paths[n] / 1e6, color=COLORS[n], lw=3.0 if n == 'Strategy' else 1.5, zorder=3)
+    ax.annotate(f"{NAMES[n]}  {usd(paths[n].iloc[-1])}", (paths[n].index[-1], label_y[n]),
+                xytext=(8, 0), textcoords="offset points", va="center", fontsize=10,
+                color=COLORS[n], fontweight="bold" if n == 'Strategy' else "normal")
+ax.axhline(savings / 1e6, color="#9AA3AB", ls=(0, (4, 3)), lw=1)
+low_spy = paths['S&P 500']
+ax.annotate(f"Stock market: savings fell to {usd(low_spy.min())}\nin {low_spy.idxmin():%B %Y}",
+            (low_spy.idxmin(), low_spy.min() / 1e6), xytext=(40, -6), textcoords="offset points",
+            fontsize=9.5, color="#5E6A73", va="center",
+            arrowprops=dict(arrowstyle="-", color="#9AA3AB", lw=0.8))
+style_axes(ax)
+ax.set_ylim(0, top * 1.12)
+ax.yaxis.set_major_formatter(mtick.FuncFormatter(lambda v, _: f"${v:.1f}m"))
+ax.set_xlim(pd.Timestamp("2007-12-01"), pd.Timestamp("2031-06-30"))
+ax.spines["bottom"].set_bounds(mdates.date2num(pd.Timestamp("2007-12-01")), mdates.date2num(pd.Timestamp("2026-01-31")))
+fig.tight_layout()
+st.pyplot(fig)
+st.markdown(f'<p class="small">Savings after each month\'s withdrawal of {rate:.2%} a year (raised with inflation), '
+            f'net of trading costs. Shaded: market crises. Dashed line: your starting savings.</p>', unsafe_allow_html=True)
+
+# ------------------------------------------------------------------ 4. compare
+st.header("4  How it compares")
+rows = ""
+for n in ['Strategy', 'Static mix', 'VTINX', 'S&P 500', 'Short Treasuries']:
+    hp, _ = sg.history_path(rets[n], d['infl'], rate, savings)
+    pf = perf[n]
+    rows += (f'<tr class="{"mine" if n == "Strategy" else ""}"><td><span class="dot" style="background:{COLORS[n]}"></span>{NAMES[n]}</td>'
+             f'<td>{mc[n]["lasts"]:.1%}</td><td>−{pf["Maximum drawdown"]:.1%}</td>'
+             f'<td>{mc[n]["below70"]:.1%}</td><td>{usd(hp.iloc[-1])}</td>'
+             f'<td>{pf["Annualized average return"]:.1%}</td></tr>')
+st.markdown(f"""<table class="cmp"><tr><th>Portfolio</th><th>Money lasts {years} years</th><th>Largest fall since 2008</th>
+<th>Savings below 70% within 5 years</th><th>Savings at the end of 2025*</th><th>Average return a year</th></tr>{rows}</table>""",
+            unsafe_allow_html=True)
+st.markdown(f'<p class="small">* Retired in January 2008 with {usd(savings)}, withdrawing {rate:.2%} a year. '
+            f'The fixed mix holds {w_static:.1%} in stocks at all times. VTINX is a real Vanguard fund for retirees.</p>',
+            unsafe_allow_html=True)
+
+# ------------------------------------------------------------------ 5. how it works
+st.header("5  How the strategy works")
+left, right = st.columns([2, 3])
+with left:
+    feb20 = bt['w_eq'].loc['2020-02'].iloc[0]
+    low20 = bt['w_eq'].loc['2020'].min()
+    st.markdown(f"""
+<div class="step"><b>Two funds.</b> High-dividend US stocks (Vanguard VYM) for income and growth, and short-term US
+Treasuries (iShares SHV), which barely move in value.</div>
+<div class="step"><b>One rule, once a month.</b> When the stock market has been calm, more goes into stocks (at most
+{w_max:.0%}). When it has been turbulent, more goes into Treasuries.</div>
+<div class="step"><b>Example: COVID-19.</b> In February 2020 the portfolio held {feb20:.0%} in stocks. As markets swung,
+the rule cut this to {low20:.0%}, which kept the fall small.</div>
+<div class="step"><b>No forecasts.</b> The rule only looks at the past six months; it never tries to predict the market.</div>
+""", unsafe_allow_html=True)
+with right:
+    fig2, ax2 = plt.subplots(figsize=(7, 3.6), facecolor=PAPER)
+    shade_crises(ax2, 0.78)
+    ax2.fill_between(bt.index, 0, bt['w_eq'].values, color=GREEN, alpha=0.9, step="pre", lw=0, zorder=2)
+    ax2.axhline(w_max, color=GOLD, ls=(0, (4, 3)), lw=1.2, zorder=3)
+    ax2.text(bt.index[-1], w_max + 0.015, f"limit {w_max:.0%}", color=GOLD, fontsize=9, ha="right")
+    style_axes(ax2)
+    ax2.set_ylim(0, 0.8)
+    ax2.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
+    ax2.set_title("Share of the savings in stocks, each month", loc="left", fontsize=11, color=INK)
+    fig2.tight_layout()
+    st.pyplot(fig2)
+
+# ------------------------------------------------------------------ adviser section
+with st.expander("For advisers: performance measures and assumptions"):
     cum = L.cumsum().apply(np.exp)
     cum.loc[pd.Timestamp(sg.PRE_SAMPLE_END)] = 1.0
     cum = cum.sort_index()
-    fig, ax = plt.subplots(figsize=(10, 4.4))
-    for name in ['Short Treasuries', 'VTINX', 'S&P 500', 'Static mix', 'Strategy']:
-        label = f'{name} ({w_static:.1%} VYM)' if name == 'Static mix' else name
-        ax.plot(cum[name], color=COL[name], lw=2.4 if name == 'Strategy' else 1.3,
-                label=f'{label}  {cum[name].iloc[-1]:.2f}')
-    ax.set_yscale('log'); ax.set_yticks([0.5, 1, 2, 4, 6])
-    ax.yaxis.set_major_formatter(mtick.FuncFormatter(lambda v, _: f'{v:g}'))
-    ax.yaxis.set_minor_formatter(mtick.NullFormatter())
-    ax.set_ylabel('Value of 1 USD (log scale)'); ax.set_title('Value of 1 USD invested in January 2008, net of trading costs', loc='left')
-    ax.grid(alpha=0.3); ax.spines[['top', 'right']].set_visible(False)
-    ax.legend(frameon=False, loc='upper left')
-    st.pyplot(fig)
+    fig3, ax3 = plt.subplots(figsize=(10, 3.8), facecolor=PAPER)
+    for n in ['Short Treasuries', 'S&P 500', 'VTINX', 'Static mix', 'Strategy']:
+        ax3.plot(cum[n], color=COLORS[n], lw=2.4 if n == 'Strategy' else 1.3, label=f"{NAMES[n]}  {cum[n].iloc[-1]:.2f}")
+    style_axes(ax3)
+    ax3.set_yscale("log"); ax3.set_yticks([0.5, 1, 2, 4, 6])
+    ax3.yaxis.set_major_formatter(mtick.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax3.yaxis.set_minor_formatter(mtick.NullFormatter())
+    ax3.set_title("Value of 1 USD invested in January 2008 (log scale, no withdrawals)", loc="left", fontsize=11, color=INK)
+    ax3.legend(frameon=False, fontsize=9, loc="upper left")
+    fig3.tight_layout()
+    st.pyplot(fig3)
 
+    spy = {c: sg.performance(L[c], L['S&P 500'], d['rf_log']) for c in L}
     n_years = len(d['months']) / 12
-    rows = {}
-    for c in L.columns:
-        p, q = perf_static[c], perf_spy[c]
-        rows[c] = {
-            'Annual. average return': fmt(p['Annualized average return'], 'pct'),
-            'Annual. volatility': fmt(p['Annualized volatility'], 'pct'),
-            'Sharpe ratio (standard error)': f"{p['Sharpe ratio']:.2f} ({sg.sharpe_se(p['Sharpe ratio'], n_years):.2f})",
-            'Max. drawdown, month-end': f"−{p['Maximum drawdown']:.2%}",
-            'Beta vs static mix': '–' if c == 'Static mix' else fmt(p['Beta'], 'num'),
-            'Alpha vs static mix (t-stat.)': '–' if c == 'Static mix' else f"{p['Alpha (annualized)']:.2%} ({p['t-statistic of alpha']:.2f})",
-            'Information ratio vs static mix': '–' if c == 'Static mix' else fmt(p['Information ratio'], 'num'),
-            'Beta vs S&P 500': '–' if c == 'S&P 500' else fmt(q['Beta'], 'num'),
-            'Alpha vs S&P 500 (t-stat.)': '–' if c == 'S&P 500' else f"{q['Alpha (annualized)']:.2%} ({q['t-statistic of alpha']:.2f})",
-            'Information ratio vs S&P 500': '–' if c == 'S&P 500' else fmt(q['Information ratio'], 'num'),
+    tab = {}
+    for c in ['Strategy', 'Static mix', 'VTINX', 'S&P 500', 'Short Treasuries']:
+        p_, q_ = perf[c], spy[c]
+        tab[NAMES[c]] = {
+            'Annualized average return': f"{p_['Annualized average return']:.2%}",
+            'Annualized volatility': f"{p_['Annualized volatility']:.2%}",
+            'Sharpe ratio (standard error)': f"{p_['Sharpe ratio']:.2f} ({sg.sharpe_se(p_['Sharpe ratio'], n_years):.2f})",
+            'Maximum drawdown (month-end)': f"−{p_['Maximum drawdown']:.2%}",
+            'Beta vs fixed mix': '–' if c == 'Static mix' else f"{p_['Beta']:.2f}",
+            'Alpha vs fixed mix (t-statistic)': '–' if c == 'Static mix' else f"{p_['Alpha (annualized)']:.2%} ({p_['t-statistic of alpha']:.2f})",
+            'Information ratio vs fixed mix': '–' if c == 'Static mix' else f"{p_['Information ratio']:.2f}",
+            'Beta vs S&P 500': '–' if c == 'S&P 500' else f"{q_['Beta']:.2f}",
+            'Alpha vs S&P 500 (t-statistic)': '–' if c == 'S&P 500' else f"{q_['Alpha (annualized)']:.2%} ({q_['t-statistic of alpha']:.2f})",
+            'Information ratio vs S&P 500': '–' if c == 'S&P 500' else f"{q_['Information ratio']:.2f}",
         }
-    st.subheader('Performance and risk measures')
-    st.table(pd.DataFrame(rows))
-    st.caption('Monthly log returns net of trading costs; means × 12, standard deviations × √12. The Sharpe ratio uses '
-               'the 3-month T-bill rate of the previous month (FRED TB3MS); its standard error follows Lo (2002). '
-               'Beta is not annualized; a t-statistic above about 2 means that an alpha is unlikely to be luck. '
-               f'The static mix holds a fixed {w_static:.1%} in VYM = target volatility ÷ S&P 500 volatility 1993–2007 '
-               f'({d["vol_pre"]:.1%}), rebalanced monthly at the same cost.')
+    st.table(pd.DataFrame(tab))
+    turn = bt['turnover'].iloc[1:].sum() / n_years
+    st.markdown(f"""<p class="small">Backtest January 2008 – December 2025, monthly. Stock share = min({w_max:.0%},
+{target:.1%} ÷ volatility of VYM's daily log returns over the last {window} trading days), decided on the last trading
+day of the previous month and traded at that day's close. Average stock share {bt['w_eq'].mean():.1%}, turnover {turn:.1%}
+a year, trading cost {cost_bps} basis points of the value traded. The fixed mix holds {w_static:.1%} in stocks
+(= {target:.1%} ÷ S&P 500 volatility 1993–2007, {d['vol_pre']:.1%}), rebalanced monthly at the same cost.
+All measures use monthly log returns net of costs; means × 12, standard deviations × √12; the Sharpe ratio uses the
+3-month T-bill rate of the previous month (FRED TB3MS), its standard error follows Lo (2002); beta is not annualized.
+Retirement simulations: {n_sim:,} retirements of {years} years built from randomly drawn 12-month blocks of the monthly
+returns after inflation (CPIAUCSL), same seed as our notebook; withdrawals constant after inflation.</p>""",
+                unsafe_allow_html=True)
 
-# ---- risk
-with tab2:
-    left, right = st.columns(2)
-    with left:
-        fig2, ax2 = plt.subplots(figsize=(6, 3.8))
-        ax2.fill_between(bt.index, 0, bt['w_eq'].values, color=COL['Strategy'], alpha=0.85, lw=0)
-        ax2.axhline(w_max, color=COL['Static mix'], ls='--', lw=1, label=f'cap {w_max:.0%}')
-        ax2.axhline(w_static, color=COL['S&P 500'], ls=':', lw=1.2, label=f'static mix {w_static:.1%}')
-        ax2.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-        ax2.set_title('Stock share held each month', loc='left'); ax2.legend(frameon=False, fontsize=9)
-        ax2.grid(alpha=0.3); ax2.spines[['top', 'right']].set_visible(False)
-        st.pyplot(fig2)
-        n_years = len(bt) / 12
-        st.caption(f"Average stock share {bt['w_eq'].mean():.1%}, lowest {bt['w_eq'].min():.1%}, at the cap in "
-                   f"{int((bt['w_eq'] >= w_max - 1e-9).sum())} of {len(bt)} months. Turnover "
-                   f"{bt['turnover'].iloc[1:].sum() / n_years:.1%} a year (static mix "
-                   f"{static['turnover'].iloc[1:].sum() / n_years:.1%}).")
-    with right:
-        fig3, ax3 = plt.subplots(figsize=(6, 3.8))
-        path = L.cumsum().apply(np.exp)
-        for name in ['S&P 500', 'VTINX', 'Static mix', 'Strategy']:
-            hwm = np.maximum(path[name].cummax(), 1.0)
-            ax3.plot(-(hwm - path[name]) / hwm, color=COL[name], lw=2.2 if name == 'Strategy' else 1.1, label=name)
-        ax3.axhline(-MAX_LOSS, color='black', ls='--', lw=1, label='limit 10%')
-        ax3.set_ylim(-0.55, 0.02)
-        ax3.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-        ax3.set_title('Loss since the previous peak (month-ends)', loc='left'); ax3.legend(frameon=False, fontsize=8)
-        ax3.grid(alpha=0.3); ax3.spines[['top', 'right']].set_visible(False)
-        st.pyplot(fig3)
-
-# ---- withdrawals
-with tab3:
-    st.markdown(f'A retiree starts with **USD {sg.W0:,.0f}** in January 2008 and withdraws **{rate:.2%}** of that '
-                'amount a year, paid monthly and raised with consumer prices (FRED CPIAUCSL).')
-    fig4, ax4 = plt.subplots(figsize=(10, 3.6))
-    hist = {}
-    for name in ['Short Treasuries', 'VTINX', 'S&P 500', 'Static mix', 'Strategy']:
-        p, paid = sg.history_path(rets[name], d['infl'], rate)
-        ax4.plot(p / 1e6, color=COL[name], lw=2.2 if name == 'Strategy' else 1.2, label=name)
-        hist[name] = {'Withdrawn 2008–2025': f'{paid:,.0f}', 'Value at the end of 2025': f'{p.iloc[-1]:,.0f}',
-                      'Lowest value': f'{p.min():,.0f}'}
-    ax4.axhline(1, color='black', ls='--', lw=0.8)
-    ax4.set_ylabel('USD million'); ax4.set_title('Historical path, 2008–2025', loc='left')
-    ax4.grid(alpha=0.3); ax4.spines[['top', 'right']].set_visible(False)
-    ax4.legend(frameon=False, ncol=5, fontsize=8, loc='upper left')
-    st.pyplot(fig4)
-    st.table(pd.DataFrame(hist).T)
-
-    st.subheader(f'{n_sim:,} simulated {years}-year retirements')
-    real = (1 + rets).div(1 + d['infl'], axis=0) - 1
-    mc = monte_carlo(real, rate, years, n_sim)
-    cols = st.columns(4)
-    for col, name in zip(cols, ['Strategy', 'Static mix', 'VTINX', 'S&P 500']):
-        ok = mc.loc['Money lasts', name]
-        col.metric(name, f'{ok:.1%}', 'money lasts · meets 90%' if ok >= 0.9 else 'money lasts · below 90%',
-                   delta_color='normal' if ok >= 0.9 else 'inverse')
-    show = mc.copy().astype(object)
-    for r_ in show.index:
-        show.loc[r_] = [f'{v:,.0f}' if 'USD' in r_ else f'{v:.1%}' for v in mc.loc[r_]]
-    st.table(show)
-    st.caption('Each simulation strings together randomly drawn 12-month blocks of the historical monthly returns '
-               'after inflation, so turbulent months stay together; withdrawals are constant after inflation. '
-               'Same seed as the notebook. The simulation cannot produce a month worse than the worst month in '
-               'the sample, so the probabilities are estimates, not forecasts. Criterion: the money lasts in at '
-               'least 90% of retirements.')
-
-st.divider()
-st.caption('Past performance is not a reliable indicator of future results. Group_BI, 2270 Financial Modeling. '
-           'Data: Yahoo Finance via yfinance (VYM, SHV, SPY, VTINX), FRED (TB3MS, CPIAUCSL).')
+st.markdown('<p class="small" style="margin-top:2rem">Past performance does not guarantee future results; the simulations '
+            'are estimates, not forecasts. This is a student project for 2270 Financial Modeling (Group_BI), not investment '
+            'advice. Data: Yahoo Finance via yfinance (VYM, SHV, SPY, VTINX) and FRED (TB3MS, CPIAUCSL). '
+            'Source code: github.com/synneroinas/steady-income-strategy</p>', unsafe_allow_html=True)
