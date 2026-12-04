@@ -21,19 +21,19 @@ NAMES = {"Strategy": "Steady Income Strategy", "Static mix": "Fixed mix of the s
          "VTINX": "Vanguard retirement fund (VTINX)", "S&P 500": "Stock market (S&P 500)",
          "Short Treasuries": "Short-term Treasuries only"}
 COLORS = {"Strategy": GREEN, "Static mix": GOLD, "VTINX": PURPLE, "S&P 500": GREY, "Short Treasuries": LIGHT}
-CRISES = [("Financial\ncrisis", "2008-09-01", "2009-03-31"), ("COVID-19", "2020-02-01", "2020-04-30"),
-          ("Inflation\nshock", "2022-01-01", "2022-10-31")]
+CRISES = [("Financial\ncrisis", "2008-09-01", "2009-03-31", "left"), ("COVID-19 ", "2020-02-01", "2020-04-30", "right"),
+          ("Inflation\nshock", "2022-01-01", "2022-10-31", "left")]
 
 st.markdown(f"""
 <style>
 html {{ font-size: 18px; }}
-.block-container {{ max-width: 1120px; padding-top: 2.2rem; padding-bottom: 3rem; }}
+.block-container {{ max-width: 1120px; padding-top: 3.6rem; padding-bottom: 3rem; }}
 h1, h2, h3 {{ font-family: Georgia, 'Times New Roman', serif !important; color: {GREEN} !important; font-weight: 600 !important; }}
 h1 {{ font-size: 2.6rem !important; margin-bottom: .2rem; }}
 h2 {{ font-size: 1.55rem !important; margin-top: 1.6rem !important; }}
 .overline {{ font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: {MUTED}; margin-bottom: .2rem; }}
 .lead {{ font-size: 1.15rem; color: {INK}; max-width: 46rem; line-height: 1.55; }}
-.card {{ background: #FFFFFF; border: 1px solid #E4DED3; border-radius: 12px; padding: 1.1rem 1.3rem 1.2rem; height: 100%; }}
+.card {{ background: #FFFFFF; border: 1px solid #E4DED3; border-radius: 12px; padding: 1.1rem 1.3rem 1.2rem; min-height: 15.5rem; }}
 .card .label {{ font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: {MUTED}; }}
 .card .value {{ font-family: Georgia, serif; font-size: 2.35rem; color: {GREEN}; line-height: 1.15; margin: .35rem 0 .25rem; }}
 .card .note {{ font-size: .92rem; color: {INK}; line-height: 1.45; }}
@@ -85,6 +85,11 @@ def monte_carlo(real, rate, years, n_sim):
     return out
 
 
+def num(x, pct=False):
+    x = 0.0 if abs(x) < (0.00005 if pct else 0.005) else x
+    return f"{x:.2%}" if pct else f"{x:.2f}"
+
+
 def usd(x):
     return f"${x:,.0f}"
 
@@ -99,16 +104,17 @@ def style_axes(ax):
     for s in ["top", "right", "left"]:
         ax.spines[s].set_visible(False)
     ax.spines["bottom"].set_color("#C9CFD4")
-    ax.tick_params(colors=INK, labelsize=10, length=0)
+    ax.tick_params(colors=INK, labelsize=12, length=0)
     ax.grid(axis="y", color="#ECEFF1", lw=0.8)
     ax.set_xticks([pd.Timestamp(f"{y}-01-01") for y in range(2008, 2027, 2)])
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 
 
 def shade_crises(ax, top):
-    for label, a, b in CRISES:
+    for label, a, b, ha in CRISES:
         ax.axvspan(pd.Timestamp(a), pd.Timestamp(b), color="#F3EEE4", zorder=0, lw=0)
-        ax.text(pd.Timestamp(a), top, label, fontsize=8.5, color=MUTED, va="top", ha="left")
+        ax.text(pd.Timestamp(a) if ha == "right" else pd.Timestamp(a) + pd.Timedelta(days=40), top, label,
+                fontsize=10.5, color=MUTED, va="top", ha=ha)
 
 
 # ------------------------------------------------------------------ header
@@ -122,7 +128,8 @@ st.markdown('<p class="lead">For retirees who live off their savings and do not 
 st.header("1  Your plan")
 c1, c2, c3, c4 = st.columns(4)
 with c1:
-    savings = st.number_input("Your savings (USD)", min_value=50_000, max_value=10_000_000, value=1_000_000, step=50_000)
+    savings = st.select_slider("Your savings", options=[250_000, 500_000, 750_000, 1_000_000, 1_500_000, 2_000_000, 3_000_000, 5_000_000],
+                               value=1_000_000, format_func=lambda x: f"${x:,.0f}")
 with c2:
     rate = st.slider("Yearly withdrawal (% of savings)", 2.0, 6.0, 3.5, 0.25) / 100
 with c3:
@@ -195,18 +202,18 @@ ends = sorted(paths, key=lambda n: paths[n].iloc[-1])
 label_y, prev = {}, -1
 for n in ends:
     y = paths[n].iloc[-1] / 1e6
-    label_y[n] = max(y, prev + top * 0.07)
+    label_y[n] = max(y, prev + top * 0.085)
     prev = label_y[n]
 for n in ['S&P 500', 'VTINX', 'Static mix', 'Strategy']:
     ax.plot(paths[n].index, paths[n] / 1e6, color=COLORS[n], lw=3.0 if n == 'Strategy' else 1.5, zorder=3)
     ax.annotate(f"{NAMES[n]}  {usd(paths[n].iloc[-1])}", (paths[n].index[-1], label_y[n]),
-                xytext=(8, 0), textcoords="offset points", va="center", fontsize=10,
+                xytext=(8, 0), textcoords="offset points", va="center", fontsize=12,
                 color=COLORS[n], fontweight="bold" if n == 'Strategy' else "normal")
 ax.axhline(savings / 1e6, color="#9AA3AB", ls=(0, (4, 3)), lw=1)
 low_spy = paths['S&P 500']
 ax.annotate(f"Stock market: savings fell to {usd(low_spy.min())}\nin {low_spy.idxmin():%B %Y}",
             (low_spy.idxmin(), low_spy.min() / 1e6), xytext=(40, -6), textcoords="offset points",
-            fontsize=9.5, color="#5E6A73", va="center",
+            fontsize=11.5, color="#5E6A73", va="center",
             arrowprops=dict(arrowstyle="-", color="#9AA3AB", lw=0.8))
 style_axes(ax)
 ax.set_ylim(0, top * 1.12)
@@ -251,15 +258,16 @@ the rule cut this to {low20:.0%}, which kept the fall small.</div>
 <div class="step"><b>No forecasts.</b> The rule only looks at the past six months; it never tries to predict the market.</div>
 """, unsafe_allow_html=True)
 with right:
-    fig2, ax2 = plt.subplots(figsize=(7, 3.6), facecolor=PAPER)
+    fig2, ax2 = plt.subplots(figsize=(6, 3.9), facecolor=PAPER)
     shade_crises(ax2, 0.78)
     ax2.fill_between(bt.index, 0, bt['w_eq'].values, color=GREEN, alpha=0.9, step="pre", lw=0, zorder=2)
     ax2.axhline(w_max, color=GOLD, ls=(0, (4, 3)), lw=1.2, zorder=3)
-    ax2.text(bt.index[-1], w_max + 0.015, f"limit {w_max:.0%}", color=GOLD, fontsize=9, ha="right")
+    ax2.text(bt.index[-1], w_max + 0.015, f"limit {w_max:.0%}", color=GOLD, fontsize=11, ha="right")
     style_axes(ax2)
     ax2.set_ylim(0, 0.8)
     ax2.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-    ax2.set_title("Share of the savings in stocks, each month", loc="left", fontsize=11, color=INK)
+    ax2.set_title("Share of the savings in stocks, each month", loc="left", fontsize=13, color=INK)
+    ax2.set_xticks([pd.Timestamp(f"{y}-01-01") for y in range(2008, 2027, 3)])
     fig2.tight_layout()
     st.pyplot(fig2)
 
@@ -290,12 +298,12 @@ with st.expander("For advisers: performance measures and assumptions"):
             'Annualized volatility': f"{p_['Annualized volatility']:.2%}",
             'Sharpe ratio (standard error)': f"{p_['Sharpe ratio']:.2f} ({sg.sharpe_se(p_['Sharpe ratio'], n_years):.2f})",
             'Maximum drawdown (month-end)': f"−{p_['Maximum drawdown']:.2%}",
-            'Beta vs fixed mix': '–' if c == 'Static mix' else f"{p_['Beta']:.2f}",
+            'Beta vs fixed mix': '–' if c == 'Static mix' else num(p_['Beta']),
             'Alpha vs fixed mix (t-statistic)': '–' if c == 'Static mix' else f"{p_['Alpha (annualized)']:.2%} ({p_['t-statistic of alpha']:.2f})",
-            'Information ratio vs fixed mix': '–' if c == 'Static mix' else f"{p_['Information ratio']:.2f}",
-            'Beta vs S&P 500': '–' if c == 'S&P 500' else f"{q_['Beta']:.2f}",
+            'Information ratio vs fixed mix': '–' if c == 'Static mix' else num(p_['Information ratio']),
+            'Beta vs S&P 500': '–' if c == 'S&P 500' else num(q_['Beta']),
             'Alpha vs S&P 500 (t-statistic)': '–' if c == 'S&P 500' else f"{q_['Alpha (annualized)']:.2%} ({q_['t-statistic of alpha']:.2f})",
-            'Information ratio vs S&P 500': '–' if c == 'S&P 500' else f"{q_['Information ratio']:.2f}",
+            'Information ratio vs S&P 500': '–' if c == 'S&P 500' else num(q_['Information ratio']),
         }
     st.table(pd.DataFrame(tab))
     turn = bt['turnover'].iloc[1:].sum() / n_years
